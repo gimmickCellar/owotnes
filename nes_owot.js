@@ -1,5 +1,4 @@
 const WebSocket = require('ws');
-const jsnes = require('jsnes');
 const fetch = require('node-fetch');
 
 // --- Configuration ---
@@ -39,24 +38,12 @@ const lcsOctantCharPoints = [
 const octantCache = new Map();
 lcsOctantCharPoints.forEach((bits, idx) => octantCache.set(bits, String.fromCodePoint(0x1CD00 + idx)));
 
-// --- NES Logic ---
-const nes = new jsnes.NES({
-    onFrame: (frameBuffer) => { currentFrameBuffer = new Uint32Array(frameBuffer); }
-});
+// Variables that will be set after importing jsnes:
+let jsnes = null;
+let nes = null;
+let CONTROLLER_MAP = null;
 
-const CONTROLLER_MAP = {
-    'up': [jsnes.Controller.BUTTON_UP],
-    'down': [jsnes.Controller.BUTTON_DOWN],
-    'left': [jsnes.Controller.BUTTON_LEFT],
-    'right': [jsnes.Controller.BUTTON_RIGHT],
-    'a': [jsnes.Controller.BUTTON_A],
-    'b': [jsnes.Controller.BUTTON_B],
-    'start': [jsnes.Controller.BUTTON_START],
-    'select': [jsnes.Controller.BUTTON_SELECT],
-    'right+a': [jsnes.Controller.BUTTON_RIGHT, jsnes.Controller.BUTTON_A],
-    'left+a': [jsnes.Controller.BUTTON_LEFT, jsnes.Controller.BUTTON_A]
-};
-
+// --- Connectivity & rendering (these don't depend on jsnes directly) ---
 function getGameName(url) {
     try {
         const parts = url.split('/');
@@ -94,9 +81,9 @@ function connect() {
                         return await start();
                     }
                     if (cmd === 'quit') process.exit(0);
-                    if (cmd === 'reset') nes.reset();
+                    if (cmd === 'reset' && nes) nes.reset();
                 }
-                if (CONTROLLER_MAP[cmd]) {
+                if (CONTROLLER_MAP && CONTROLLER_MAP[cmd]) {
                     CONTROLLER_MAP[cmd].forEach(b => nes.buttonDown(1, b));
                     if (buttonTimers[cmd]) clearTimeout(buttonTimers[cmd]);
                     buttonTimers[cmd] = setTimeout(() => {
@@ -169,4 +156,33 @@ async function start() {
     global.rInt = setInterval(() => renderInterlacedOctants(), 500);
 }
 
-start().catch(console.error);
+// --- Dynamic import and initialization ---
+(async function init() {
+    try {
+        const mod = await import('jsnes');
+        jsnes = mod && mod.default ? mod.default : mod;
+
+        // create controller map and NES after jsnes is available
+        CONTROLLER_MAP = {
+            'up': [jsnes.Controller.BUTTON_UP],
+            'down': [jsnes.Controller.BUTTON_DOWN],
+            'left': [jsnes.Controller.BUTTON_LEFT],
+            'right': [jsnes.Controller.BUTTON_RIGHT],
+            'a': [jsnes.Controller.BUTTON_A],
+            'b': [jsnes.Controller.BUTTON_B],
+            'start': [jsnes.Controller.BUTTON_START],
+            'select': [jsnes.Controller.BUTTON_SELECT],
+            'right+a': [jsnes.Controller.BUTTON_RIGHT, jsnes.Controller.BUTTON_A],
+            'left+a': [jsnes.Controller.BUTTON_LEFT, jsnes.Controller.BUTTON_A]
+        };
+
+        nes = new jsnes.NES({
+            onFrame: (frameBuffer) => { currentFrameBuffer = new Uint32Array(frameBuffer); }
+        });
+
+        await start();
+    } catch (err) {
+        console.error('Failed to load jsnes (module import error):', err);
+        process.exit(1);
+    }
+})();
