@@ -1,0 +1,7 @@
+{
+  "dependencies": {
+    "jsnes": "^2.1.0",
+    "node-fetch": "^2.7.0",
+    "ws": "^8.21.0"
+  }
+}
