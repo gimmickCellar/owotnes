@@ -5,7 +5,77 @@ const fetch = require('node-fetch');
 let WORLD = process.env.WORLD_NAME || 'owotness';
 const MEMBER_KEY = process.env.MEMBER_KEY;
 let ROM_URL = process.env.ROM_URL;
-const WS_URL = () => `wss://ourworldoftext.com/${WORLD}/ws/${MEMBER_KEY ? '?key=' + MEMBER_KEY : ''}`;
+let authToken = null;
+const WS_URL = () => `wss://ourworldoftext.com/${WORLD}/ws/${(!authToken && MEMBER_KEY) ? '?key=' + MEMBER_KEY : ''}`;
+
+async function checkToken(token) {
+    if (!token) return false;
+    try {
+        const res = await fetch('https://ourworldoftext.com/accounts/member_autocomplete/', {
+            headers: {
+                'Cookie': `token=${token}`
+            },
+            timeout: 15000
+        });
+        return res.status !== 403 && res.status !== 500;
+    } catch (e) {
+        return false;
+    }
+}
+
+async function loginWithPassword(username, password) {
+    const res = await fetch('https://uvias.com/api/auth/uvias', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: new URLSearchParams({
+            service: 'uvias',
+            loginname: username,
+            pass: password,
+            persistent: 'on'
+        }),
+        redirect: 'manual',
+        timeout: 15000
+    });
+    const cookies = res.headers.raw()['set-cookie'] || [];
+    for (const cookieStr of cookies) {
+        const match = cookieStr.match(/^uviastoken=([^;]+)/);
+        if (match) {
+            return match[1];
+        }
+    }
+    throw new Error('No uviastoken cookie returned from login.');
+}
+
+async function getAuthToken() {
+    let token = process.env.OWOT_TOKEN || '';
+    if (token) {
+        if (await checkToken(token)) {
+            console.log('Using valid OWOT_TOKEN from environment.');
+            return token;
+        }
+        console.log('OWOT_TOKEN is invalid; falling back to password login.');
+    }
+    const username = process.env.OWOT_USERNAME || process.env.BOT_LOGIN_NAME;
+    const password = process.env.OWOT_PASSWORD;
+    if (!username || !password) {
+        console.log('Missing OWOT_USERNAME or OWOT_PASSWORD for login fallback.');
+        return null;
+    }
+    try {
+        token = await loginWithPassword(username, password);
+        if (await checkToken(token)) {
+            console.log('Password login succeeded, token obtained.');
+            return token;
+        } else {
+            console.error('Password login succeeded but returned an invalid token.');
+        }
+    } catch (err) {
+        console.error('Login failed:', err.message);
+    }
+    return null;
+}
 
 const WIDTH = 256;
 const HEIGHT = 240;
@@ -52,7 +122,13 @@ function getGameName(url) {
 }
 
 function connect() {
-    socket = new WebSocket(WS_URL(), { origin: 'https://ourworldoftext.com' });
+    const wsOptions = { origin: 'https://ourworldoftext.com' };
+    if (authToken) {
+        wsOptions.headers = {
+            'Cookie': `token=${authToken}`
+        };
+    }
+    socket = new WebSocket(WS_URL(), wsOptions);
 
     socket.on('open', () => {
         console.log('Connected to OWOT.');
@@ -180,6 +256,7 @@ async function start() {
             onFrame: (frameBuffer) => { currentFrameBuffer = new Uint32Array(frameBuffer); }
         });
 
+        authToken = await getAuthToken();
         await start();
     } catch (err) {
         console.error('Failed to load jsnes (module import error):', err);
